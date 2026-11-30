@@ -51,6 +51,8 @@ enum class Distribution
 {
     Uniform,
     Sequential,
+    Ascending,
+    Descending,
     Clustered,
     Dense,
 };
@@ -61,6 +63,10 @@ Distribution parse_distribution(const std::string &s)
         return Distribution::Uniform;
     if (s == "sequential")
         return Distribution::Sequential;
+    if (s == "ascending")
+        return Distribution::Ascending;
+    if (s == "descending")
+        return Distribution::Descending;
     if (s == "clustered")
         return Distribution::Clustered;
     if (s == "dense")
@@ -78,26 +84,31 @@ class KeyGen
     {
         std::uniform_int_distribution<int> center(-900'000'000, 900'000'000);
         for (int &c : centers_)
-        {
             c = center(rng_);
-        }
+        if (dist_ == Distribution::Descending)
+            next_seq_ = n;
     }
 
     int next_insert()
     {
-        if (dist_ == Distribution::Sequential)
+        switch (dist_)
         {
+        case Distribution::Sequential:
+        case Distribution::Ascending:
             return next_seq_++;
+        case Distribution::Descending:
+            return next_seq_--;
+        default:
+            return sample();
         }
-        return sample();
     }
 
-    // Query points follow the same distribution as inserted keys.
     int next_query()
     {
-        if (dist_ == Distribution::Sequential)
+        if (dist_ == Distribution::Sequential || dist_ == Distribution::Ascending || dist_ == Distribution::Descending)
         {
-            return std::uniform_int_distribution<int>(0, std::max(next_seq_, 1))(rng_);
+            const int hi = std::max(std::abs(next_seq_), 1);
+            return std::uniform_int_distribution<int>(0, hi)(rng_);
         }
         return sample();
     }
@@ -120,7 +131,7 @@ class KeyGen
             return centers_[center_index_(rng_)] + static_cast<int>(normal_(rng_));
         case Distribution::Dense:
             return dense_(rng_);
-        case Distribution::Sequential:
+        default:
             break;
         }
         return 0;
@@ -136,7 +147,7 @@ class KeyGen
     int next_seq_ = 0;
 };
 
-// --- Workload ----------------------------------------------------------------
+// --- Workload (ровно ваш интерфейс) -----------------------------------------
 
 enum class OpType : std::uint8_t
 {
@@ -156,8 +167,8 @@ struct Op
 
 struct Workload
 {
-    std::vector<int> build; // initial keys
-    std::vector<Op> ops;    // mixed operations
+    std::vector<int> build;
+    std::vector<Op> ops;
 };
 
 Workload make_workload(Distribution d, int n, double insert_ratio, int ops_count)
@@ -166,9 +177,7 @@ Workload make_workload(Distribution d, int n, double insert_ratio, int ops_count
     Workload w;
     w.build.reserve(n);
     for (int i = 0; i < n; ++i)
-    {
         w.build.push_back(gen.next_insert());
-    }
 
     std::uniform_real_distribution<double> coin(0.0, 1.0);
     std::uniform_int_distribution<int> query_kind(0, 2);
@@ -197,9 +206,7 @@ Workload make_workload(Distribution d, int n, double insert_ratio, int ops_count
                 op.a = gen.next_query();
                 op.b = gen.next_query();
                 if (op.a > op.b)
-                {
                     std::swap(op.a, op.b);
-                }
                 break;
             default:
                 op.type = OpType::Kth;
@@ -213,17 +220,6 @@ Workload make_workload(Distribution d, int n, double insert_ratio, int ops_count
 }
 
 // --- Running -----------------------------------------------------------------
-
-struct Config
-{
-    std::vector<std::string> structs = {"set", "vector", "avl", "segment", "treap", "sqrt"};
-    std::vector<std::string> dists = {"uniform", "sequential", "clustered", "dense"};
-    std::vector<int> sizes = {1000, 10000, 100000};
-    std::vector<double> ratios = {0.1, 0.5, 0.9};
-    int ops = 20000;
-    int reps = 3;
-    double budget_ms = 10000.0;
-};
 
 void print_row(const std::string &name, const std::string &dist, int n, double ratio, int rep, const char *phase,
                std::size_t ops, std::size_t completed, double ms, std::uint64_t checksum)
@@ -239,24 +235,18 @@ void run_one(const std::string &name, const std::string &dist, int n, double rat
 {
     auto set = make_set(name);
 
-    // Phase 1: build.
     const auto build_start = Clock::now();
     for (int x : w.build)
-    {
         set->insert(x);
-    }
     print_row(name, dist, n, ratio, rep, "build", w.build.size(), w.build.size(), elapsed_ms(build_start), 0);
 
-    // Phase 2: mixed operations.
     std::uint64_t checksum = 0;
     std::size_t done = 0;
     const auto start = Clock::now();
     for (; done < w.ops.size(); ++done)
     {
         if ((done & 63) == 0 && elapsed_ms(start) > budget_ms)
-        {
-            break; // Too slow: stop, throughput is computed from completed operations.
-        }
+            break;
         const Op &op = w.ops[done];
         switch (op.type)
         {
@@ -279,87 +269,105 @@ void run_one(const std::string &name, const std::string &dist, int n, double rat
     print_row(name, dist, n, ratio, rep, "mixed", w.ops.size(), done, elapsed_ms(start), checksum);
 }
 
-std::vector<std::string> split(const std::string &s)
-{
-    std::vector<std::string> out;
-    std::stringstream ss(s);
-    std::string item;
-    while (std::getline(ss, item, ','))
-    {
-        if (!item.empty())
-        {
-            out.push_back(item);
-        }
-    }
-    return out;
-}
+// --- Сценарии ---------------------------------------------------------------
 
-Config parse_args(int argc, char *argv[])
+struct Scenario
 {
-    Config c;
-    for (int i = 1; i + 1 < argc; i += 2)
-    {
-        const std::string key = argv[i];
-        const std::string value = argv[i + 1];
-        if (key == "--structs")
-            c.structs = split(value);
-        else if (key == "--dists")
-            c.dists = split(value);
-        else if (key == "--sizes")
-        {
-            c.sizes.clear();
-            for (const auto &s : split(value))
-                c.sizes.push_back(std::atoi(s.c_str()));
-        }
-        else if (key == "--ratios")
-        {
-            c.ratios.clear();
-            for (const auto &s : split(value))
-                c.ratios.push_back(std::atof(s.c_str()));
-        }
-        else if (key == "--ops")
-            c.ops = std::atoi(value.c_str());
-        else if (key == "--reps")
-            c.reps = std::atoi(value.c_str());
-        else if (key == "--budget") // seconds per mixed phase
-            c.budget_ms = std::atof(value.c_str()) * 1000.0;
-        else
-        {
-            std::cerr << "Unknown option: " << key << "\n";
-            std::exit(1);
-        }
-    }
-    return c;
+    std::string name; // метка для лога
+    std::vector<std::string> dists;
+    std::vector<int> sizes;
+    std::vector<double> ratios;
+    std::vector<std::string> structs;
+    int ops;
+    int reps;
+    double budget_ms;
+};
+
+std::vector<Scenario> default_scenarios()
+{
+    const std::vector<std::string> all_structs = {"set", "vector", "avl", "segment", "treap", "sqrt"};
+
+    return {
+        // A: базовый mixed — общая картина
+        {"A_basic",
+         {"uniform", "sequential", "clustered", "dense"},
+         {1000, 10000, 100000},
+         {0.1, 0.5, 0.9},
+         all_structs,
+         20000,
+         3,
+         5000.0},
+
+        // B: adversarial order — где vector проигрывает avl/treap
+        {"B_adversarial",
+         {"ascending", "descending"},
+         {100000, 1000000},
+         {1.0},
+         {"set", "vector", "avl", "treap", "sqrt"},
+         20000,
+         3,
+         10000.0},
+
+        // C: offline — где segment выигрывает
+        {"C_offline",
+         {"uniform", "dense"},
+         {100000, 1000000},
+         {0.0},
+         {"vector", "avl", "segment", "sqrt"},
+         50000,
+         3,
+         10000.0},
+
+        // D: insert-heavy — где sqrt выигрывает
+        {"D_insert_heavy",
+         {"uniform", "dense"},
+         {100000, 1000000},
+         {0.9},
+         {"vector", "avl", "segment", "treap", "sqrt"},
+         20000,
+         3,
+         10000.0},
+
+        // E: kth-heavy — где vector выигрывает на kth
+        {"E_kth_heavy",
+         {"uniform"},
+         {1000000},
+         {0.0},
+         {"vector", "avl", "segment", "treap", "sqrt"},
+         200000,
+         3,
+         15000.0},
+    };
 }
 } // namespace
 
-int main(int argc, char *argv[])
+int main()
 {
-    const Config cfg = parse_args(argc, argv);
-
     std::printf("structure,distribution,n,insert_ratio,rep,phase,ops,completed_ops,time_ms,"
                 "throughput_ops_s,checksum\n");
 
-    for (const std::string &dist_name : cfg.dists)
+    for (const Scenario &sc : default_scenarios())
     {
-        const Distribution dist = parse_distribution(dist_name);
-        for (int n : cfg.sizes)
+        std::cerr << "\n=== Scenario: " << sc.name << " ===\n";
+        for (const std::string &dist_name : sc.dists)
         {
-            for (double ratio : cfg.ratios)
+            const Distribution dist = parse_distribution(dist_name);
+            for (int n : sc.sizes)
             {
-                // One workload is shared by all structures and all repetitions.
-                const Workload w = make_workload(dist, n, ratio, cfg.ops);
-                for (const std::string &name : cfg.structs)
+                for (double ratio : sc.ratios)
                 {
-                    if (!make_set(name))
+                    const Workload w = make_workload(dist, n, ratio, sc.ops);
+                    for (const std::string &name : sc.structs)
                     {
-                        std::cerr << "Unknown structure: " << name << "\n";
-                        return 1;
-                    }
-                    std::cerr << dist_name << " n=" << n << " ratio=" << ratio << " " << name << "\n";
-                    for (int rep = 0; rep < cfg.reps; ++rep)
-                    {
-                        run_one(name, dist_name, n, ratio, rep, w, cfg.budget_ms);
+                        if (!make_set(name))
+                        {
+                            std::cerr << "Unknown structure: " << name << "\n";
+                            return 1;
+                        }
+                        std::cerr << sc.name << " " << dist_name << " n=" << n << " ratio=" << ratio << " " << name
+                                  << "\n";
+                        for (int rep = 0; rep < sc.reps; ++rep)
+                            run_one(name, dist_name, n, ratio, rep, w, sc.budget_ms);
                     }
                 }
             }
