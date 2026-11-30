@@ -37,7 +37,7 @@ export class AVLImplementation final : public DynamicSet
         {
             return std::nullopt;
         }
-        const Node* cur = root_.get();
+        const Node *cur = root_.get();
         while (cur != nullptr)
         {
             const std::ptrdiff_t left_size = node_size(cur->left);
@@ -66,36 +66,38 @@ export class AVLImplementation final : public DynamicSet
   private:
     struct Node
     {
-        explicit Node(int k) : key(k) {}
+        explicit Node(int k) : key(k)
+        {
+        }
 
         int key;
-        int height = 1;             // Height of the subtree (a leaf has height 1).
-        std::ptrdiff_t size = 1;    // Number of keys in the subtree.
+        int height = 1;          // Height of the subtree (a leaf has height 1).
+        std::ptrdiff_t size = 1; // Number of keys in the subtree.
         std::unique_ptr<Node> left;
         std::unique_ptr<Node> right;
     };
 
     using NodePtr = std::unique_ptr<Node>;
 
-    static int node_height(const NodePtr& n)
+    static int node_height(const NodePtr &n)
     {
         return n ? n->height : 0;
     }
 
-    static std::ptrdiff_t node_size(const NodePtr& n)
+    static std::ptrdiff_t node_size(const NodePtr &n)
     {
         return n ? n->size : 0;
     }
 
     // Recomputes height and size of a node from its children.
-    static void update(Node& n)
+    static void update(Node &n)
     {
         n.height = 1 + std::max(node_height(n.left), node_height(n.right));
         n.size = 1 + node_size(n.left) + node_size(n.right);
     }
 
     // Balance factor: height(left) - height(right).
-    static int balance(const Node& n)
+    static int balance(const Node &n)
     {
         return node_height(n.left) - node_height(n.right);
     }
@@ -105,7 +107,7 @@ export class AVLImplementation final : public DynamicSet
     //    x   C  --->  A   y
     //   / \              / \
     //  A   B            B   C
-    static void rotate_right(NodePtr& y)
+    static void rotate_right(NodePtr &y)
     {
         NodePtr x = std::move(y->left);
         y->left = std::move(x->right);
@@ -115,7 +117,7 @@ export class AVLImplementation final : public DynamicSet
         y = std::move(x);
     }
 
-    static void rotate_left(NodePtr& x)
+    static void rotate_left(NodePtr &x)
     {
         NodePtr y = std::move(x->right);
         x->right = std::move(y->left);
@@ -126,7 +128,7 @@ export class AVLImplementation final : public DynamicSet
     }
 
     // Updates the node and restores the AVL property if it is broken.
-    static void rebalance(NodePtr& n)
+    static void rebalance(NodePtr &n)
     {
         update(*n);
         const int b = balance(*n);
@@ -149,7 +151,7 @@ export class AVLImplementation final : public DynamicSet
     }
 
     // Recursive insertion; duplicates are ignored.
-    static void insert(NodePtr& node, int x)
+    static void insert(NodePtr &node, int x)
     {
         if (!node)
         {
@@ -176,7 +178,7 @@ export class AVLImplementation final : public DynamicSet
     std::ptrdiff_t count_before(int x, bool inclusive) const
     {
         std::ptrdiff_t result = 0;
-        const Node* cur = root_.get();
+        const Node *cur = root_.get();
         while (cur != nullptr)
         {
             const bool goes_left = inclusive ? (x < cur->key) : (x <= cur->key);

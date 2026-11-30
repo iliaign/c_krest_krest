@@ -16,6 +16,9 @@ target_sources(sets
             sets/set_implementation.cppm
             sets/vector_implementation.cppm
             sets/avl_implementation.cppm
+            sets/segment_tree_implementation.cppm
+            sets/treap_implementation.cppm
+            sets/sqrt_implementation.cppm
             # Uncomment after you create these two files:
             # sets/trie_implementation.cppm
             # sets/block_list_implementation.cppm
@@ -24,6 +27,10 @@ target_sources(sets
 # --- Console application (folder src/) ------------------------------------
 add_executable(set_app src/main.cpp)
 target_link_libraries(set_app PRIVATE sets)
+
+# --- Benchmarks (folder bench/) --------------------------------------------
+add_executable(bench bench/benchmark.cpp)
+target_link_libraries(bench PRIVATE sets)
 
 # --- Google Test (folder tests/) -------------------------------------------
 include(FetchContent)
